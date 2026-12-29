@@ -1,5 +1,6 @@
 import argparse
 import sys
+from pathlib import Path
 
 from .ats import analyze_resume
 from .models import ATSIssue, ATSReport, ParsedResume
@@ -15,34 +16,90 @@ _SEVERITY_ORDER = {
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m resume_analyzer.main",
-        description="Analyze a PDF resume for ATS compatibility.",
+        description="Analyze PDF resumes for ATS compatibility.",
     )
-    parser.add_argument("path", help="Path to the resume PDF")
+    parser.add_argument(
+        "paths",
+        nargs="+",
+        help="Resume PDF file(s) or folder(s) containing PDF files",
+    )
     parser.add_argument(
         "--dump-blocks",
         action="store_true",
         help="Also print parsed text blocks with bounding boxes.",
+    )
+    parser.add_argument(
+        "-r",
+        "--recursive",
+        action="store_true",
+        help="Search folders recursively for PDF files.",
     )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    paths, errors = _collect_paths(args.paths, args.recursive)
 
-    try:
-        resume = ResumeParser().parse(args.path)
-    except (FileNotFoundError, ValueError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+    if errors:
+        for error in errors:
+            print(f"Error: {error}", file=sys.stderr)
         return 1
 
-    report = analyze_resume(resume)
-    _print_report(resume, report)
+    exit_code = 0
+    printed_reports = 0
 
-    if args.dump_blocks:
-        print()
-        _print_raw_blocks(resume)
+    for path in paths:
+        try:
+            resume = ResumeParser().parse(path)
+        except (FileNotFoundError, ValueError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            exit_code = 1
+            continue
 
-    return 0
+        report = analyze_resume(resume)
+
+        if printed_reports:
+            print()
+        _print_report(resume, report)
+        printed_reports += 1
+
+        if args.dump_blocks:
+            print()
+            _print_raw_blocks(resume)
+
+    return exit_code
+
+
+def _collect_paths(
+    inputs: list[str],
+    recursive: bool,
+) -> tuple[list[Path], list[str]]:
+    paths: list[Path] = []
+    errors: list[str] = []
+
+    for raw_path in inputs:
+        path = Path(raw_path)
+
+        if not path.exists():
+            errors.append(f"File not found: {path}")
+            continue
+
+        if path.is_dir():
+            iterator = path.rglob("*") if recursive else path.iterdir()
+            candidates = sorted(
+                candidate
+                for candidate in iterator
+                if candidate.is_file() and candidate.suffix.lower() == ".pdf"
+            )
+            if not candidates:
+                errors.append(f"No PDF files found in folder: {path}")
+                continue
+            paths.extend(candidates)
+        else:
+            paths.append(path)
+
+    return paths, errors
 
 
 def _print_report(resume: ParsedResume, report: ATSReport) -> None:
@@ -51,12 +108,24 @@ def _print_report(resume: ParsedResume, report: ATSReport) -> None:
     print(f"Pages: {resume.page_count}")
     print(f"Blocks: {len(resume.blocks)}")
     print()
+    print(f"Screening Verdict: {report.verdict}")
+    _print_gate_reasons(report)
+    print()
 
     print("Contacts:")
     print(f"  Name: {_display(report.contacts.name)}")
     print(f"  Email: {_display(report.contacts.email)}")
     print(f"  Phone: {_display(report.contacts.phone)}")
+    print(f"  Normalized phone: {_display(report.contacts.normalized_phone)}")
     print(f"  LinkedIn: {_display(report.contacts.linkedin)}")
+    print(f"  GitHub: {_display(report.contacts.github)}")
+    print(f"  Portfolio: {_display(report.contacts.portfolio)}")
+    print(f"  Contact status: {_contact_status(report)}")
+    if report.likely_anonymized:
+        print(
+            "  Anonymization signals: "
+            + "; ".join(report.anonymization_reasons)
+        )
     print()
 
     print("Sections:")
@@ -65,6 +134,44 @@ def _print_report(resume: ParsedResume, report: ATSReport) -> None:
     print()
 
     _print_issues(report.issues)
+
+
+def _print_gate_reasons(report: ATSReport) -> None:
+    if not report.gate_reasons:
+        print("Gate Reasons: none")
+        return
+
+    issues_by_code: dict[str, ATSIssue] = {}
+    for issue in report.issues:
+        issues_by_code.setdefault(issue.code, issue)
+
+    print("Gate Reasons:")
+    for code in report.gate_reasons:
+        issue = issues_by_code[code]
+        print(f"  - {code}: {issue.message}")
+
+
+def _contact_status(report: ATSReport) -> str:
+    if report.likely_anonymized:
+        return "likely anonymized"
+
+    contacts = report.contacts
+    if not any(
+        (
+            contacts.name,
+            contacts.email,
+            contacts.phone,
+            contacts.linkedin,
+            contacts.github,
+            contacts.portfolio,
+        )
+    ):
+        return "missing"
+
+    if contacts.name and contacts.email and contacts.phone:
+        return "detected"
+
+    return "partial"
 
 
 def _print_issues(issues: list[ATSIssue]) -> None:

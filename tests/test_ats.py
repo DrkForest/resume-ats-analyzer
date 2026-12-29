@@ -1,3 +1,5 @@
+import pytest
+
 from resume_analyzer.ats import ATSAnalyzer, analyze_resume
 from resume_analyzer.models import (
     PageDiagnostics,
@@ -73,7 +75,10 @@ def test_clean_resume_has_contacts_sections_and_no_issues():
     assert report.contacts.name == "Jane Doe"
     assert report.contacts.email == "jane@example.com"
     assert report.contacts.phone == "(555) 123-4567"
+    assert report.contacts.normalized_phone == "+15551234567"
     assert report.contacts.linkedin == "linkedin.com/in/janedoe"
+    assert report.contacts.github is None
+    assert report.contacts.portfolio is None
     assert report.sections_found == [
         "summary",
         "experience",
@@ -84,6 +89,10 @@ def test_clean_resume_has_contacts_sections_and_no_issues():
     assert report.encoding_artifacts == []
     assert report.merged_words == []
     assert report.issues == []
+    assert report.likely_anonymized is False
+    assert report.anonymization_reasons == []
+    assert report.verdict == "PASS"
+    assert report.gate_reasons == []
     assert not hasattr(report, "score")
 
 
@@ -154,6 +163,194 @@ def test_missing_contact_information_is_reported():
     assert {"missing_name", "missing_email", "missing_phone"}.issubset(
         set(_codes(report))
     )
+    assert report.likely_anonymized is False
+    assert report.verdict == "FAIL"
+    assert "missing_email" in report.gate_reasons
+    assert "missing_phone" in report.gate_reasons
+
+
+@pytest.mark.parametrize(
+    ("name", "phone", "normalized"),
+    [
+        ("José García", "+49 30 12345678", "+493012345678"),
+        ("Łukasz Żółć", "+48 22 123 45 67", "+48221234567"),
+        ("Олександр Коваленко", "+380 44 123 45 67", "+380441234567"),
+    ],
+)
+def test_international_names_and_phone_normalization(name, phone, normalized):
+    resume = _resume(
+        _sequential_page(
+            1,
+            [
+                f"{name}\n{phone}",
+                "Summary\nEngineer with international experience.",
+            ],
+        )
+    )
+
+    report = ATSAnalyzer().analyze(resume)
+
+    assert report.contacts.name == name
+    assert report.contacts.phone == phone
+    assert report.contacts.normalized_phone == normalized
+
+
+def test_ukrainian_contacts_links_sections_and_pass_verdict():
+    resume = _resume(
+        _sequential_page(
+            1,
+            [
+                (
+                    "Олександр Коваленко\n+380 44 123 45 67\n"
+                    "oleksandr@example.org\nlinkedin.com/in/oleksandr-k\n"
+                    "github.com/oleksandr-k\nportfolio.oleksandr.dev"
+                ),
+                (
+                    "Профіль\nДосвідчений інженер програмного забезпечення з "
+                    "фокусом на надійні системи та вимірювані результати."
+                ),
+                (
+                    "Досвід роботи\nІнженер, Acme Corp\n"
+                    "Розробка та підтримка внутрішніх платформ."
+                ),
+            ],
+        ),
+        _sequential_page(
+            2,
+            [
+                "Освіта\nБакалавр комп'ютерних наук",
+                "Навички\nPython, SQL, Linux, Git",
+            ],
+        ),
+    )
+
+    report = ATSAnalyzer().analyze(resume)
+
+    assert report.contacts.name == "Олександр Коваленко"
+    assert report.contacts.phone == "+380 44 123 45 67"
+    assert report.contacts.normalized_phone == "+380441234567"
+    assert report.contacts.linkedin == "linkedin.com/in/oleksandr-k"
+    assert report.contacts.github == "github.com/oleksandr-k"
+    assert report.contacts.portfolio == "portfolio.oleksandr.dev"
+    assert report.sections_found == [
+        "summary",
+        "experience",
+        "education",
+        "skills",
+    ]
+    assert report.issues == []
+    assert report.verdict == "PASS"
+
+
+def test_national_phone_normalized_with_country_hint():
+    resume = _resume(
+        _sequential_page(
+            1,
+            [
+                "Іван Петренко\nКиїв, Україна\n044 123 45 67",
+                "Профіль\nІнженер.",
+            ],
+        )
+    )
+
+    report = ATSAnalyzer().analyze(resume)
+
+    assert report.contacts.name == "Іван Петренко"
+    assert report.contacts.phone == "044 123 45 67"
+    assert report.contacts.normalized_phone == "+380441234567"
+
+
+def test_anonymized_resume_is_distinguished_from_missing_contacts():
+    summary = (
+        "Experienced software engineer focused on reliable backend systems, "
+        "clear communication, measurable results, and secure deployments."
+    ) * 2
+
+    anonymized = _resume(
+        _sequential_page(
+            1,
+            [
+                f"Summary\n{summary}\nExperience\nEngineer\n"
+                "Education\nBS Computer Science\nSkills\nPython, SQL"
+            ],
+        )
+    )
+    anon_report = ATSAnalyzer().analyze(anonymized)
+
+    assert anon_report.likely_anonymized is True
+    assert anon_report.anonymization_reasons
+    assert "likely_anonymized" in _codes(anon_report)
+    assert "likely_anonymized" in anon_report.gate_reasons
+    assert anon_report.verdict == "NEEDS_REVIEW"
+    missing_email = next(
+        issue for issue in anon_report.issues if issue.code == "missing_email"
+    )
+    assert missing_email.severity == "warning"
+
+    named_only = _resume(
+        _sequential_page(
+            1,
+            [
+                f"Jane Doe\nSummary\n{summary}\nExperience\nEngineer\n"
+                "Education\nBS Computer Science\nSkills\nPython, SQL"
+            ],
+        )
+    )
+    named_report = ATSAnalyzer().analyze(named_only)
+
+    assert named_report.likely_anonymized is False
+    assert named_report.verdict == "FAIL"
+    missing_email = next(
+        issue for issue in named_report.issues if issue.code == "missing_email"
+    )
+    assert missing_email.severity == "error"
+    assert "missing_email" in named_report.gate_reasons
+
+
+def test_portfolio_detection_ignores_technical_tokens_and_merged_sentences():
+    resume = _resume(
+        _sequential_page(
+            1,
+            [
+                (
+                    "Jane Doe\njane@example.com\n+1 (555) 123-4567\n"
+                    "Summary\nExperienced engineer working with VB.Net and "
+                    "specialists.Configured systems.\n"
+                    "Experience\nEngineer\nEducation\nBS\nSkills\nPython"
+                )
+            ],
+        )
+    )
+
+    report = ATSAnalyzer().analyze(resume)
+
+    assert report.contacts.portfolio is None
+    assert report.contacts.normalized_phone == "+15551234567"
+
+
+def test_warning_only_resume_gets_needs_review_verdict():
+    resume = _resume(
+        _sequential_page(
+            1,
+            [
+                "Jane Doe\njane@example.com\n+1 (555) 123-4567",
+                (
+                    "Summary\nExperienced engineer working on reliable systems. "
+                    "Project trackingÂ \n"
+                    "Delivery focused on measurable outcomes and clear communication "
+                    "across distributed teams and stakeholders."
+                ),
+                "Experience\nSoftware Engineer\nBuilt systems.",
+                "Education\nBS Computer Science",
+                "Skills\nPython, SQL",
+            ],
+        )
+    )
+
+    report = ATSAnalyzer().analyze(resume)
+
+    assert report.verdict == "NEEDS_REVIEW"
+    assert report.gate_reasons == ["encoding_artifacts"]
 
 
 def test_name_detection_stops_at_first_section_heading():

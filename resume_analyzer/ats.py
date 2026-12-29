@@ -1,4 +1,5 @@
 import re
+import unicodedata
 
 from .models import (
     ATSIssue,
@@ -22,6 +23,22 @@ _SECTION_ALIASES = {
         "objective",
         "career objective",
         "professional objective",
+        "профіль",
+        "про мене",
+        "професійний профіль",
+        "короткий опис",
+        "мета",
+        "кар'єрна мета",
+        "zusammenfassung",
+        "berufsprofil",
+        "profil",
+        "résumé",
+        "profil professionnel",
+        "objectif",
+        "perfil",
+        "resumen",
+        "resumen profesional",
+        "objetivo",
     },
     "experience": {
         "experience",
@@ -32,6 +49,17 @@ _SECTION_ALIASES = {
         "employment history",
         "work history",
         "career history",
+        "досвід",
+        "досвід роботи",
+        "професійний досвід",
+        "трудовий досвід",
+        "berufserfahrung",
+        "erfahrung",
+        "arbeitserfahrung",
+        "expérience",
+        "expérience professionnelle",
+        "experiencia",
+        "experiencia profesional",
     },
     "education": {
         "education",
@@ -39,6 +67,16 @@ _SECTION_ALIASES = {
         "academics",
         "educational background",
         "education and training",
+        "освіта",
+        "освіта та навчання",
+        "навчання",
+        "ausbildung",
+        "bildung",
+        "studium",
+        "formation",
+        "éducation",
+        "educación",
+        "formación",
     },
     "skills": {
         "skills",
@@ -50,6 +88,19 @@ _SECTION_ALIASES = {
         "skills and abilities",
         "technical proficiencies",
         "proficiencies",
+        "навички",
+        "ключові навички",
+        "професійні навички",
+        "технічні навички",
+        "компетенції",
+        "kenntnisse",
+        "fachkenntnisse",
+        "fähigkeiten",
+        "compétences",
+        "compétences techniques",
+        "habilidades",
+        "competencias",
+        "aptitudes",
     },
     "certifications": {
         "certifications",
@@ -57,12 +108,23 @@ _SECTION_ALIASES = {
         "certificates",
         "licenses and certifications",
         "licenses",
+        "сертифікати",
+        "сертифікації",
+        "ліцензії та сертифікати",
+        "zertifizierungen",
+        "certifications professionnelles",
+        "certificaciones",
     },
     "projects": {
         "projects",
         "selected projects",
         "personal projects",
         "professional projects",
+        "проєкти",
+        "проекти",
+        "projekte",
+        "projets",
+        "proyectos",
     },
     "awards": {
         "awards",
@@ -70,10 +132,20 @@ _SECTION_ALIASES = {
         "honours",
         "awards and honors",
         "awards and honours",
+        "нагороди",
+        "досягнення",
+        "auszeichnungen",
+        "récompenses",
+        "premios",
     },
     "languages": {
         "languages",
         "language skills",
+        "мови",
+        "мовні навички",
+        "sprachen",
+        "langues",
+        "idiomas",
     },
 }
 
@@ -84,11 +156,29 @@ _ALIAS_TO_SECTION = {
 }
 
 _EMAIL_RE = re.compile(r"(?<![\w.+-])([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})")
-_PHONE_RE = re.compile(
-    r"(?<!\d)(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)"
+_INTL_PHONE_RE = re.compile(
+    r"(?<![\w+])\+\d{1,3}(?:[ \t().-]*\d){6,14}(?!\d)"
+)
+_NANP_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+?1[ \t.-]?)?(?:\(\d{3}\)|\d{3})[ \t.-]?\d{3}[ \t.-]?\d{4}(?!\d)"
+)
+_NATIONAL_PHONE_RE = re.compile(
+    r"(?<!\d)0(?:[ \t().-]?\d){8,14}(?!\d)"
 )
 _LINKEDIN_RE = re.compile(
     r"(?i)(?:https?://)?(?:www\.)?linkedin\.com/(?:in|pub)/[A-Za-z0-9_%-]+/?"
+)
+_GITHUB_RE = re.compile(
+    r"(?i)(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9_.-]+/?"
+)
+_PORTFOLIO_RE = re.compile(
+    r"(?<![@\w.-])(?:https?://)?(?:www\.)?"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+"
+    r"(?:com|org|net|io|dev|me|co|app|tech|site|portfolio|info|biz|eu|ua|"
+    r"de|fr|pl|es|it|nl|be|ch|at|se|no|dk|fi|cz|sk|ro|bg|hu|lt|lv|ee|"
+    r"gr|pt|ie|uk|ca|us|ai|xyz|online|page|blog|design|works)"
+    r"(?![\w-])(?:/[^\s<>()]*)?",
+    re.IGNORECASE,
 )
 _MOJIBAKE_RE = re.compile(r"Ã[^\s]|Â|â€[^\s]?|ï¼|\ufffd|[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _MERGED_PUNCTUATION_RE = re.compile(
@@ -96,6 +186,58 @@ _MERGED_PUNCTUATION_RE = re.compile(
 )
 _CAMEL_CASE_RE = re.compile(
     r"\b(?=[A-Za-z]{8,}\b)[A-Za-z]*[a-z][A-Z][A-Za-z]*\b"
+)
+_ANONYMIZATION_RE = re.compile(
+    r"(?i)(\[(?:name|email|phone|linkedin|github|portfolio)\]"
+    r"|<(?:name|email|phone)>"
+    r"|\b(?:your name|your email|your phone|candidate name|full name)\b"
+    r"|\b(?:redacted|anonymi[sz]ed)\b"
+    r"|\b(?:your|name|email|candidate|user)@example\.(?:com|org|net)\b"
+    r"|linkedin\.com/in/your"
+    r"|github\.com/your"
+    r"|\b000[\s.-]?000[\s.-]?0000\b"
+    r"|\bxxx[\s.-]?xxx[\s.-]?xxxx\b)"
+)
+
+_COUNTRY_PHONE_HINTS = (
+    (
+        (
+            "ukraine",
+            "україна",
+            "украина",
+            "kyiv",
+            "київ",
+            "lviv",
+            "львів",
+            "odesa",
+            "одеса",
+            "dnipro",
+            "дніпро",
+        ),
+        "380",
+    ),
+    (
+        (
+            "germany",
+            "deutschland",
+            "berlin",
+            "munich",
+            "münchen",
+            "hamburg",
+        ),
+        "49",
+    ),
+    (
+        (
+            "poland",
+            "polska",
+            "warsaw",
+            "warszawa",
+            "kraków",
+            "krakow",
+        ),
+        "48",
+    ),
 )
 
 _NON_NAME_WORDS = {
@@ -176,6 +318,38 @@ _NON_NAME_WORDS = {
     "university",
     "vitae",
     "work",
+    "резюме",
+    "профіль",
+    "досвід",
+    "роботи",
+    "освіта",
+    "навички",
+    "сертифікати",
+    "проєкти",
+    "проекти",
+    "нагороди",
+    "мови",
+    "менеджер",
+    "інженер",
+    "розробник",
+    "аналітик",
+    "консультант",
+    "адміністратор",
+    "директор",
+    "спеціаліст",
+    "фахівець",
+    "компанія",
+    "місто",
+    "університет",
+    "коледж",
+    "технології",
+    "системи",
+    "програмне",
+    "забезпечення",
+    "керівник",
+    "проєктний",
+    "проектний",
+    "професіонал",
 }
 
 _CAMEL_CASE_ALLOWLIST = {
@@ -228,9 +402,17 @@ class ATSAnalyzer:
         ]
         encoding_artifacts = _find_encoding_artifacts(text)
         merged_words = _find_merged_words(text)
+        likely_anonymized, anonymization_reasons = _assess_anonymization(
+            resume,
+            text,
+            contacts,
+            sections_found,
+        )
 
         issues: list[ATSIssue] = []
-        issues.extend(_contact_issues(contacts))
+        issues.extend(
+            _contact_issues(contacts, likely_anonymized, anonymization_reasons)
+        )
         issues.extend(_section_issues(missing_sections))
         issues.extend(_readability_issues(resume, encoding_artifacts, merged_words))
         issues.extend(_layout_issues(resume))
@@ -243,6 +425,10 @@ class ATSAnalyzer:
             merged_words=merged_words,
             encoding_artifacts=encoding_artifacts,
             issues=issues,
+            likely_anonymized=likely_anonymized,
+            anonymization_reasons=anonymization_reasons,
+            verdict=_compute_verdict(issues),
+            gate_reasons=_gate_reasons(issues),
         )
 
 
@@ -252,23 +438,114 @@ def analyze_resume(resume: ParsedResume) -> ATSReport:
 
 def _extract_contacts(resume: ParsedResume, text: str) -> ContactInfo:
     email_match = _EMAIL_RE.search(text)
-    phone_match = _find_phone(text)
+    phone, normalized_phone = _find_phone(text)
     linkedin_match = _LINKEDIN_RE.search(text)
+    github_match = _GITHUB_RE.search(text)
+    linkedin = linkedin_match.group(0) if linkedin_match else None
+    github = github_match.group(0) if github_match else None
 
     return ContactInfo(
         name=_find_name(resume),
         email=email_match.group(1) if email_match else None,
-        phone=phone_match,
-        linkedin=linkedin_match.group(0) if linkedin_match else None,
+        phone=phone,
+        linkedin=linkedin,
+        normalized_phone=normalized_phone,
+        github=github,
+        portfolio=_find_portfolio(text, linkedin, github),
     )
 
 
-def _find_phone(text: str) -> str | None:
-    for match in _PHONE_RE.finditer(text):
-        candidate = match.group(0).strip()
-        digits = re.sub(r"\D", "", candidate)
-        if len(digits) == 10 or (len(digits) == 11 and digits.startswith("1")):
-            return candidate
+def _find_phone(text: str) -> tuple[str | None, str | None]:
+    spans: list[tuple[int, int]] = []
+    candidates: list[tuple[int, str, str | None]] = []
+
+    for pattern in (_INTL_PHONE_RE, _NANP_PHONE_RE, _NATIONAL_PHONE_RE):
+        for match in pattern.finditer(text):
+            if any(
+                not (match.end() <= start or match.start() >= end)
+                for start, end in spans
+            ):
+                continue
+
+            candidate = match.group(0).strip()
+            valid, normalized = _normalize_phone_candidate(candidate, text)
+            if not valid:
+                continue
+
+            spans.append((match.start(), match.end()))
+            candidates.append((match.start(), candidate, normalized))
+
+    if not candidates:
+        return None, None
+
+    candidates.sort(key=lambda item: item[0])
+    _, phone, normalized = candidates[0]
+    return phone, normalized
+
+
+def _normalize_phone_candidate(
+    candidate: str,
+    text: str,
+) -> tuple[bool, str | None]:
+    digits = re.sub(r"\D", "", candidate)
+
+    if candidate.lstrip().startswith("+"):
+        if not 8 <= len(digits) <= 15:
+            return False, None
+        return True, f"+{digits}"
+
+    if digits.startswith("00"):
+        international_digits = digits[2:]
+        if 8 <= len(international_digits) <= 15:
+            return True, f"+{international_digits}"
+        return False, None
+
+    if len(digits) == 11 and digits.startswith("1"):
+        return True, f"+{digits}"
+
+    if len(digits) == 10 and digits[0] not in "01":
+        return True, f"+1{digits}"
+
+    if digits.startswith("0") and 9 <= len(digits) <= 15:
+        rest = digits[1:]
+        folded_text = text.casefold()
+        for hints, country_code in _COUNTRY_PHONE_HINTS:
+            if any(hint in folded_text for hint in hints):
+                normalized = f"+{country_code}{rest}"
+                if len(normalized) - 1 <= 15:
+                    return True, normalized
+        return True, None
+
+    if 8 <= len(digits) <= 15:
+        return True, None
+
+    return False, None
+
+
+def _find_portfolio(
+    text: str,
+    linkedin: str | None,
+    github: str | None,
+) -> str | None:
+    for match in _PORTFOLIO_RE.finditer(text):
+        candidate = match.group(0).rstrip(".,;:)")
+        if candidate.isupper():
+            continue
+
+        host = candidate.split("://", 1)[-1].split("/", 1)[0]
+        first_label = host.split(".", 1)[0]
+        if first_label.isupper():
+            continue
+
+        lowered = candidate.casefold()
+        if "linkedin.com" in lowered or "github.com" in lowered:
+            continue
+        if linkedin and lowered in linkedin.casefold():
+            continue
+        if github and lowered in github.casefold():
+            continue
+        return candidate
+
     return None
 
 
@@ -289,18 +566,30 @@ def _find_name(resume: ParsedResume) -> str | None:
     for line in lines[:10]:
         if _normalize_heading(line) in _ALIAS_TO_SECTION:
             break
-        if _looks_like_name(line):
-            return line
+
+        for prefix in ("name:", "ім'я:", "имя:"):
+            if line.casefold().startswith(prefix):
+                line = line.split(":", 1)[1].strip()
+                break
+
+        for segment in re.split(r"\s*[|•·]\s*", line):
+            segment = segment.strip()
+            if _looks_like_name(segment):
+                return segment
 
     return None
 
 
 def _looks_like_name(line: str) -> bool:
+    line = unicodedata.normalize("NFC", line).replace("’", "'")
+
     if len(line) < 2 or len(line) > 60:
         return False
     if any(character.isdigit() for character in line):
         return False
-    if "@" in line or "http" in line.lower() or "linkedin" in line.lower():
+    if "@" in line or "http" in line.casefold() or "linkedin" in line.casefold():
+        return False
+    if "," in line:
         return False
 
     normalized = _normalize_heading(line)
@@ -311,22 +600,40 @@ def _looks_like_name(line: str) -> bool:
     if not 2 <= len(tokens) <= 5:
         return False
 
-    if not all(
-        token[0].isupper() and re.fullmatch(r"[A-Za-z][A-Za-z.'-]*", token)
-        for token in tokens
-    ):
+    if not all(_is_name_token(token) for token in tokens):
         return False
 
-    lowered = [token.lower().strip(".'-") for token in tokens]
+    lowered = [
+        unicodedata.normalize("NFC", token).casefold().strip(".'-,")
+        for token in tokens
+    ]
     if any(token in _NON_NAME_WORDS for token in lowered):
         return False
 
     return True
 
 
+def _is_name_token(token: str) -> bool:
+    token = token.strip(",.")
+    if not token or not token[0].isupper():
+        return False
+
+    for character in token:
+        if character in ".'-":
+            continue
+        if character.isalpha():
+            continue
+        if unicodedata.category(character).startswith("M"):
+            continue
+        return False
+
+    return True
+
+
 def _normalize_heading(line: str) -> str:
-    cleaned = line.strip().strip("•*-–—: ").strip()
-    return re.sub(r"\s+", " ", cleaned).lower()
+    cleaned = unicodedata.normalize("NFC", line).replace("’", "'")
+    cleaned = cleaned.strip().strip("•*-–—: ").strip()
+    return re.sub(r"\s+", " ", cleaned).casefold()
 
 
 def _detect_sections(resume: ParsedResume) -> list[str]:
@@ -367,8 +674,68 @@ def _find_merged_words(text: str) -> list[str]:
     return list(dict.fromkeys(matches))
 
 
-def _contact_issues(contacts: ContactInfo) -> list[ATSIssue]:
+def _assess_anonymization(
+    resume: ParsedResume,
+    text: str,
+    contacts: ContactInfo,
+    sections_found: list[str],
+) -> tuple[bool, list[str]]:
+    reasons: list[str] = []
+    markers = _find_anonymization_markers(text)
+    if markers:
+        rendered = ", ".join(repr(marker) for marker in markers[:5])
+        reasons.append(f"placeholder or redaction markers detected: {rendered}")
+
+    all_contacts_missing = not any(
+        (
+            contacts.name,
+            contacts.email,
+            contacts.phone,
+            contacts.linkedin,
+            contacts.github,
+            contacts.portfolio,
+        )
+    )
+    if (
+        all_contacts_missing
+        and len(text.strip()) >= _MIN_TEXT_CHARS
+        and sections_found
+    ):
+        reasons.append(
+            "no name, email, phone, or profile links detected in a substantial resume"
+        )
+
+    return bool(reasons), reasons
+
+
+def _find_anonymization_markers(text: str) -> list[str]:
+    matches = [match.group(0) for match in _ANONYMIZATION_RE.finditer(text)]
+    return list(dict.fromkeys(matches))
+
+
+def _contact_issues(
+    contacts: ContactInfo,
+    likely_anonymized: bool,
+    anonymization_reasons: list[str],
+) -> list[ATSIssue]:
     issues: list[ATSIssue] = []
+
+    if likely_anonymized:
+        issues.append(
+            ATSIssue(
+                code="likely_anonymized",
+                category="contact",
+                severity="warning",
+                message=(
+                    "Contact details appear intentionally anonymized or redacted."
+                ),
+                recommendation=(
+                    "If this is a real candidate submission, add plain-text contact "
+                    "details; otherwise treat the resume as an anonymized sample."
+                ),
+                evidence="; ".join(anonymization_reasons),
+            )
+        )
 
     if not contacts.name:
         issues.append(
@@ -381,12 +748,14 @@ def _contact_issues(contacts: ContactInfo) -> list[ATSIssue]:
             )
         )
 
+    contact_severity = "warning" if likely_anonymized else "error"
+
     if not contacts.email:
         issues.append(
             ATSIssue(
                 code="missing_email",
                 category="contact",
-                severity="error",
+                severity=contact_severity,
                 message="No email address was detected.",
                 recommendation="Add a plain-text email address in the contact header.",
             )
@@ -397,7 +766,7 @@ def _contact_issues(contacts: ContactInfo) -> list[ATSIssue]:
             ATSIssue(
                 code="missing_phone",
                 category="contact",
-                severity="error",
+                severity=contact_severity,
                 message="No phone number was detected.",
                 recommendation="Add a plain-text phone number in the contact header.",
             )
@@ -617,3 +986,22 @@ def _appears_multi_column(blocks: list[TextBlock]) -> bool:
                 return True
 
     return False
+
+
+def _compute_verdict(issues: list[ATSIssue]) -> str:
+    severities = {issue.severity.lower() for issue in issues}
+    if "error" in severities:
+        return "FAIL"
+    if "warning" in severities:
+        return "NEEDS_REVIEW"
+    return "PASS"
+
+
+def _gate_reasons(issues: list[ATSIssue]) -> list[str]:
+    reasons: list[str] = []
+    for issue in issues:
+        if issue.severity.lower() not in {"error", "warning"}:
+            continue
+        if issue.code not in reasons:
+            reasons.append(issue.code)
+    return reasons

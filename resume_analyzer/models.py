@@ -71,6 +71,9 @@ class ContactInfo:
     email: str | None = None
     phone: str | None = None
     linkedin: str | None = None
+    normalized_phone: str | None = None
+    github: str | None = None
+    portfolio: str | None = None
 
 
 @dataclass
@@ -93,3 +96,7 @@ class ATSReport:
     merged_words: list[str] = field(default_factory=list)
     encoding_artifacts: list[str] = field(default_factory=list)
     issues: list[ATSIssue] = field(default_factory=list)
+    likely_anonymized: bool = False
+    anonymization_reasons: list[str] = field(default_factory=list)
+    verdict: str = "NEEDS_REVIEW"
+    gate_reasons: list[str] = field(default_factory=list)
