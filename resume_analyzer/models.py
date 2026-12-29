@@ -63,3 +63,33 @@ class ParsedResume:
             for block in self.blocks
             if block.text.strip()
         )
+
+
+@dataclass
+class ContactInfo:
+    name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    linkedin: str | None = None
+
+
+@dataclass
+class ATSIssue:
+    code: str
+    category: str
+    severity: str
+    message: str
+    recommendation: str = ""
+    page: int | None = None
+    evidence: str | None = None
+
+
+@dataclass
+class ATSReport:
+    filename: str
+    contacts: ContactInfo = field(default_factory=ContactInfo)
+    sections_found: list[str] = field(default_factory=list)
+    missing_sections: list[str] = field(default_factory=list)
+    merged_words: list[str] = field(default_factory=list)
+    encoding_artifacts: list[str] = field(default_factory=list)
+    issues: list[ATSIssue] = field(default_factory=list)
